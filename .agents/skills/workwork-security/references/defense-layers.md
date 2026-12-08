@@ -17,7 +17,7 @@
 - `transfer_dl` / `transfer_conn` 刻意不豁免（公开下载本就受自身并发约束）。
 - 改 nginx 模板后先做语法预验证：抽取模板 http 级片段 + 模拟 `blocked-ips.conf` 的 map，用与 `versions.env` 钉死版本一致的镜像跑：
   ```bash
-  docker run --rm -v <conf>:/conf:ro nginx:1.30.4-alpine nginx -t -c /conf/nginx.conf
+  docker run --rm -v <conf>:/conf:ro nginx:$(sed -n 's/^NGINX_VERSION=//p' versions.env)-alpine nginx -t -c /conf/nginx.conf
   ```
   **`map` 指令只允许出现在 http 上下文**（误放 server 块会致 nginx emerg）。
 
