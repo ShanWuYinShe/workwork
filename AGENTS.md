@@ -8,14 +8,14 @@ AI Agent 工作目录：所有 AI agent 工作期间产生的中间文件写入�
 
 ## 硬约束
 
-所有服务功能必须隔离在 Docker 容器内。 禁止修改宿主机环境设置（iptables、sysctl、网络配置），创建 Docker 网络除外。IPv4 路由走 Docker bridge NAT；IPv6 路由走 ipvlan L3。admin 服务经自建 docker API 白名单代理（compose `docker-proxy` 服务，method+path 级白名单见 `services/docker_proxy/policy.go`）和 `containerExec()` 操作其他容器——新增 docker API 调用时必须同步白名单与集成测试。
+所有服务功能必须隔离在 Docker 容器内。 禁止修改宿主机环境设置（iptables、sysctl、网络配置），创建 Docker 网络除外。IPv4 路由走 Docker bridge NAT；IPv6 路由走 ipvlan L3。admin 服务经自建 docker API 白名单代理（compose `docker-proxy` 服务，method+path 级白名单见 `services/docker_proxy/policy.go`）和 `platform.ContainerExec()` 操作其他容器——新增 docker API 调用时必须同步白名单与集成测试。
 
 ## 发布门禁（硬性）：CI 全绿再发布
 
-发布前验证以 GitHub Actions 为准：PR 上 `admin` / `security-scan` / `govulncheck` / `gitleaks` / `image-build` 五个 job 全部通过即视为门禁通过。PR 未全绿不得合并；main 上的 CI 未绿不得部署。
+发布前验证以 GitHub Actions 为准：PR 上 `admin` / `govulncheck` / `gitleaks` / `image-build` 四个阻断 job 全部通过即视为门禁通过；`security-scan`（gosec，`-no-fail`）只做巡检、不参与门禁。PR 未全绿不得合并；main 上的 CI 未绿不得部署。
 
 - 不再要求本地构建镜像或起服务做发布前验证：`make build <受影响服务...>` / `make up <svc...>` 是本地排障与交互式调试手段，不是发布前置条件。
-- 镜像可构建性由 CI 的 `image-build` job（`docker compose build`）在 PR 上验证；本仓没有 Release workflow，镜像在服务器部署时构建，CI 不推送镜像仓库。
+- 镜像可构建性由 CI 的 `image-build` job（`docker compose build`）在 PR 上验证；本仓没有 Release workflow，镜像在服务器部署时构建，CI 不推送镜像仓库——这是有意设计（与全局 `github-ci-flow` 的 tag→Release 默认路径不同：本仓发版即服务器部署），不要为此新增 Release workflow。
 - 本地 Docker 仅用于交互式调试；本地不具备 nginx/xray 启动条件（缺 `.env` / `cert/` / `.wework/` 与外部 `ipvlan_docker` 网络）时不在本地验证，也不要为了验证伪造线上证书或密钥。
 - 服务器部署仍按 `workwork-deploy` skill：合并后在服务器执行 `make deploy-changed`（pull → 按变更最小 build/up → 部署后自校验：等 healthy + 核对版本指纹，不通过即失败）。发布 tag 按 `git-workflow` skill 的 tag 纪律打并推送。
 
@@ -60,7 +60,7 @@ AI Agent 工作目录：所有 AI agent 工作期间产生的中间文件写入�
 - Secrets: gitignored `cert/`、`.wework/`。本地 `.env` 覆盖默认值。
 - Xray 客户端归属: 登录用户是 nginx 认证身份，客户端是独立代理身份，一个用户可以拥有多个客户端。非 admin 只能管理自己名下的客户端；admin 可看/管全部，并可代指定用户创建（`owner` 字段）。客户端 `name`（网页上的客户端用户名）就是 Xray email；同一入站内必须唯一，留空时按 owner 自动生成 `owner`/`owner-2`。
 - 配置文件写入：统一使用 `runtime.AtomicWriteFile`（写 .tmp → rename），防止写到一半崩溃导致配置损坏。禁止直接 `os.WriteFile` 写配置文件。
-- 错误响应：业务错误用 `writeError(w, msg, code)`（msg 返回客户端）；内部错误（文件 I/O、Docker API、第三方 API 等可能泄露内部状态的）必须用 `writeInternalError(w, err)`（只返回固定 "Internal error"，真实错误记日志）。
+- 错误响应：业务错误用 `platform.WriteError(w, msg, code)`（msg 返回客户端）；内部错误（文件 I/O、Docker API、第三方 API 等可能泄露内部状态的）必须用 `platform.WriteInternalError(w, err)`（只返回固定 "内部错误"，真实错误记日志）。
 - 新增 API 端点：在 `routes.go` 的 `apiRoutes` 表登记（method/path/handler/role/bodyLimitExempt）；认证端点 role 只允许 viewer/admin，公开端点必须进契约测试的 allowlist。handler 实现放对应 internal/ 域包（依赖单向无环）；大上传端点只需在路由表标 `bodyLimitExempt`，`main_test.go` 的契约测试会核对豁免集合。
 - 审计留痕：变更类端点（增删改、启停、发布、封禁等）必须在成功路径记 `log.Printf("[security] <动作> <关键标识> by=%s", actor)`，actor 取 `requestctx.ActorFrom(r.Context())`；只读端点不需要。用户可控的标识（文件名、昵称等）必须 `%q` 转义——换行注入会伪造出假审计行。请求日志（RequestLogMiddleware）已带 user 字段兜底。
 - 环境变量：通过 `platform.GetEnv()` 读取（见 `services/admin/internal/platform/env.go`），不直接用 `os.Getenv`；新增/修改变量必须同步 `scripts/env-schema.tsv`、compose 的 `${KEY:-...}` 兜底与 `.env.example`，`make check` 会拦漂移。

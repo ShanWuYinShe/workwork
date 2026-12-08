@@ -38,5 +38,5 @@ description: 跨仓基础镜像版本统一：改 versions.env、跑 scripts/syn
 1. 在 `workwork` 工作树中修改 `versions.env` 目标版本号。
 2. 运行 `./scripts/sync-versions.sh sync` 将新版本号全量刷写到各点位。
 3. 运行 `./scripts/sync-versions.sh check` 验证全矩阵一致性。
-4. 运行 `make check` 验证当前仓库构建与测试。
+4. 本地只跑秒级检查（`git diff --check` 等，见根 `AGENTS.md`「CI 门禁与本地验证分工」）；推送分支开 PR，由 CI 的 `Admin (Go + UI)` job 跑 `make check` 全量。
 5. 脚本仅改动文件内容、不操作 Git；根据改动范围，在 `workwork` 及受影响的站点仓库分别走各自的 Worktree 提交流程。
