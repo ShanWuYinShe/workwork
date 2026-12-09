@@ -27,13 +27,13 @@
 - **解封 API 必须两个维度都清**：整点计数 + /64 前缀预算。只清前者时同前缀其他地址仍被拦截。
 - `GET /api/transfer/*` 公开下载豁免 Go 层限流（nginx 已有 1r/s + 3 并发约束，多连接下载器勿再用应用层限流惩罚）。
 
-## 工具下载完整性校验（`internal/downloads`）
+## 工具下载完整性校验（`services/admin/internal/downloads`）
 
 - admin 的 claude/xray 安装包下载比对 GitHub release asset 的 `digest`（`sha256:<hex>`；releases API 每个 asset 都带，实测 60/60）。
 - 校验点在 `downloadArchive` 内、`rename`+manifest 落盘**之前**——下载目录会被 `/api/admin/*/downloads` 分发给所有代理客户端，未校验的字节落库即出库；失败只留下可丢弃临时文件（`defer os.Remove`），接口记 `[security] checksum verify failed`（含期望/实际值）。
 - 上游缺摘要或非 sha256 算法时**跳过**校验而不拒绝下载（上游字段变化不应打断下载能力）。
 - xray 侧只有这一层校验；claude 侧另有 `SHASUMS256.txt` 比对，保留为第二层。
-- 回归护栏：`internal/downloads/digest_test.go` 的 handler 用例——把 `assetSHA256(assetDigest)` 断成空串即失败。
+- 回归护栏：`services/admin/internal/downloads/digest_test.go` 的 handler 用例——把 `assetSHA256(assetDigest)` 断成空串即失败。
 
 ## docker API 白名单代理（`services/docker_proxy`）
 
