@@ -13,6 +13,7 @@
 
 安全：token 只从凭据文件读取，绝不写入日志或输出。
 """
+import os
 
 import argparse
 import ipaddress
@@ -39,7 +40,7 @@ LOG_DIR = STATE_DIR / "runs"
 TOKEN_FILE = HOME / "work/dogod/cf_token_and_cert/cf_account_token"
 ZONE_NAME = "yinghuoren.com"
 RECORD_NAME = "opt.yinghuoren.com"
-API_PROXY = "http://127.0.0.1:10809"
+API_PROXY = os.environ.get("API_PROXY", "http://127.0.0.1:10809")
 SNI = "yinghuoren.com"
 TZ = timezone(timedelta(hours=8))
 
