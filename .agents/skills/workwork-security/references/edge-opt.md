@@ -18,7 +18,7 @@
 ## 自动任务：定时优选探测
 
 - 脚本：`~/work/workwork/.agents/skills/workwork-security/scripts/cf-opt-update.py`（仅标准库，无第三方依赖）。
-- 调度：DSH 定时任务 `schedule-e756a8e8-137a-4b12-a7e6-4b5c4797ac55`，当前每天 00:29（Asia/Shanghai）触发，投递到新会话执行脚本并汇报；实际触发时刻以 `schedule_view` 该 id 返回的 rrule 为准；查看/暂停用 `schedule_list` / `schedule_edit`。
+- 调度：DSH 定时任务 当前调度任务，当前每天 00:29（Asia/Shanghai）触发，投递到新会话执行脚本并汇报；实际触发时刻以 调度工具（DSH 下为 `schedule_view`） 返回的 rrule 为准；查看/暂停用 `schedule_list` / `schedule_edit`。
 - 流程：CF 官方 IPv4 段（`/client/v4/ips`，缓存 7 天）每 /24 随机采样 → `/cdn-cgi/trace` 24 并发粗筛 → top 8 用 `/speedtest/{0,4MiB}` 串行测 TTFB 与单连接吞吐 → top 3 + 现役两条做 4 连接 × 2 轮聚合复核 → 决策 → 需要时 PATCH A 记录。
 - 判定阈值（避免频繁抖动）：候选聚合吞吐 ≥ 现役最佳 × 1.35 才进入候选；≥ 1.45 时两条记录都换（取聚合前二且 /16 不同），否则只换较差的记录；55 分钟内变更过则门槛提高到 1.6；候选 TTFB 劣于现役最佳 2.5 倍则否决；现役全部不可达时强制替换。
 - 运行日志：`~/.agents/.state/cf-opt/runs/<日期>.log`（每次一行 JSON：候选/现役聚合吞吐与 TTFB、决策、变更）；状态文件 `~/.agents/.state/cf-opt/state.json` 记录上次变更时间。
