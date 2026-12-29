@@ -2,8 +2,9 @@
 """cf-opt-update: 定时探测 Cloudflare 优选边缘 IP，并更新 opt.yinghuoren.com 的 A 记录。
 
 方法论见 ~/work/workwork/.agents/skills/workwork-security/references/edge-opt.md：
-- 候选池：Cloudflare 官方 IPv4 段，每个 /24 随机采样 1 个地址；
-- 阶段一：GET /cdn-cgi/trace 直连候选边缘（CF 边缘直接响应、不回源），测 TCP+TLS+TTFB；
+- 候选池：Cloudflare 官方 IPv4 段，默认全量 /24 每网段随机采样 1 个地址；
+- 阶段一：GET /cdn-cgi/trace 直连候选边缘（CF 边缘直接响应、不回源），测 TCP+TLS+TTFB，
+  并读取 colo 机场代码；按近端 colo 优先、远端兜底排序进入阶段二；
 - 阶段二：GET /speedtest/{0,size} 直连自有测速端点（回源到 nginx/admin），串行控频测 TTFB 与单连接吞吐；
 - 阶段三：4 连接并行聚合复核（单连接排名跨窗口不可信）；
 - 判定：聚合吞吐显著优于现役（默认 1.35x）且 TTFB 不劣化时才更新；现役不可达则必换；
@@ -47,6 +48,13 @@ TZ = timezone(timedelta(hours=8))
 TRACE_PATH = "/cdn-cgi/trace"
 SPEEDTEST_PATH = "/speedtest/{}"
 SSL_CTX = ssl.create_default_context()
+
+# 按实际接入机场（colo）软过滤：近端优先，远端兜底（GeoIP 国家归属不反映 anycast 落点）
+NEAR_COLOS = frozenset([
+    "HKG", "SIN", "NRT", "KIX", "ICN", "TPE", "BKK", "PVG", "PEK", "CAN",
+    "SZX", "CTU", "HGH", "SHA", "MNL", "KUL", "CGK", "SYD", "MEL", "DMK",
+    "CNG", "CGO", "SHE", "TSN", "TAO", "NKG", "WUH", "CSX", "KMG", "XIY",
+])
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -95,7 +103,7 @@ def median(values, default=0.0):
 def fetch_direct(ip, path, timeout, read_bytes=0):
     """直连候选边缘 IP（SNI 固定为业务域名），返回耗时与响应信息。"""
     info = {"ip": ip, "connect": 0.0, "tls": 0.0, "ttfb": 0.0, "total": 0.0,
-            "status": 0, "bytes": 0, "error": None}
+            "status": 0, "bytes": 0, "colo": "", "error": None}
     sock = None
     t_start = time.perf_counter()
     try:
@@ -121,6 +129,10 @@ def fetch_direct(ip, path, timeout, read_bytes=0):
         head = buf.split(b"\r\n\r\n", 1)[0].decode("latin1", "replace")
         match = re.match(r"HTTP/\d(?:\.\d)?\s+(\d{3})", head)
         info["status"] = int(match.group(1)) if match else 0
+        if path == TRACE_PATH:
+            colo = re.search(r"(?m)^colo=([A-Z]{3})\s*$", buf.decode("latin1", "replace"))
+            if colo:
+                info["colo"] = colo.group(1)
         if read_bytes > 0:
             body = buf.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in buf else b""
             got = min(len(body), read_bytes)
@@ -154,6 +166,16 @@ def probe_trace(ips, timeout, concurrency):
             if item["status"] == 200 and not item["error"]:
                 results.append(item)
     return results
+
+
+def select_trace_candidates(stage1, top, near_colos, prefer_near=True):
+    """近端 colo 优先，远端兜底；组内按 TTFB 排序，合计最多 top 个。"""
+    near = [r for r in stage1 if r.get("colo") in near_colos]
+    far = [r for r in stage1 if r.get("colo") not in near_colos]
+    if not prefer_near:
+        near, far = [], stage1
+    ordered = near[:top] + far[:max(0, top - len(near))]
+    return ordered[:top]
 
 
 def probe_speedtest(ip, timeout, size_bytes):
@@ -219,7 +241,7 @@ def fetch_cidrs(force=False):
 
 
 def build_pool(cidrs, size, current_ips):
-    """每个 /24 随机取 1 个地址。"""
+    """每个 /24 随机取 1 个地址；size <= 0 表示全量 /24。"""
     bases = []
     for cidr in cidrs:
         try:
@@ -236,7 +258,7 @@ def build_pool(cidrs, size, current_ips):
     bases = sorted(set(bases))
     if not bases:
         raise RuntimeError("没有可用的 /24 候选")
-    count = min(size, len(bases))
+    count = len(bases) if size <= 0 else min(size, len(bases))
     picked = random.sample(bases, count)
     pool = [str(ipaddress.IPv4Address(base + random.randint(1, 254))) for base in picked]
     for ip in current_ips:
@@ -367,8 +389,11 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description="探测并更新 opt.yinghuoren.com 的 CF 优选 IP")
     parser.add_argument("--dry-run", action="store_true", help="只测速与决策，不改 DNS")
     parser.add_argument("--force", action="store_true", help="忽略阈值，按聚合复核最优结果更新")
-    parser.add_argument("--pool-size", type=int, default=600, help="候选 IP 数（默认 600）")
+    parser.add_argument("--pool-size", type=int, default=0, help="随机 /24 候选数（0=全量 /24，默认 0）")
+    parser.add_argument("--trace-concurrency", type=int, default=64, help="阶段一探测并发（默认 64）")
     parser.add_argument("--top", type=int, default=10, help="进入单连接测速的候选数（默认 10）")
+    parser.add_argument("--near-colos", default="", help="近端 colo 逗号列表（覆盖默认近端集合）")
+    parser.add_argument("--no-colo-prefer", action="store_true", help="阶段一不按 colo 近端优先，仅按 TTFB 排序")
     parser.add_argument("--aggregate-top", type=int, default=3, help="进入聚合复核的候选数（默认 3）")
     parser.add_argument("--trace-timeout", type=float, default=4.0, help="阶段一超时秒（默认 4）")
     parser.add_argument("--speed-timeout", type=float, default=10.0, help="下载测速超时秒（默认 10）")
@@ -397,12 +422,19 @@ def main(argv=None):
     cidrs = fetch_cidrs()
     pool = build_pool(cidrs, args.pool_size, current_ips)
     print("候选池: %d 个 IP（来自 %d 个 CIDR 段，每个 /24 采样 1 个）" % (len(pool), len(cidrs)))
+    near_colos = (frozenset(x.strip().upper() for x in args.near_colos.split(",") if x.strip())
+                  if args.near_colos else NEAR_COLOS)
 
     t1 = time.time()
-    stage1 = probe_trace(pool, args.trace_timeout, 24)
+    stage1 = probe_trace(pool, args.trace_timeout, args.trace_concurrency)
     stage1.sort(key=lambda r: r["ttfb"])
-    print("阶段一: %d/%d 可达，耗时 %.1fs" % (len(stage1), len(pool), time.time() - t1))
-    top = stage1[:args.top]
+    near_hits = sum(1 for r in stage1 if r.get("colo") in near_colos)
+    print("阶段一: %d/%d 可达（近端 colo %d），耗时 %.1fs" % (
+        len(stage1), len(pool), near_hits, time.time() - t1))
+    top = select_trace_candidates(stage1, args.top, near_colos, not args.no_colo_prefer)
+    if args.verbose:
+        for item in top:
+            print("  colo=%-3s ttfb=%.0fms %s" % (item.get("colo") or "?", item["ttfb"] * 1000, item["ip"]))
     if not top:
         raise SystemExit("阶段一无任何可用候选（检查网络或 SNI）")
 
@@ -470,6 +502,11 @@ def main(argv=None):
         "applied": applied,
         "dry_run": args.dry_run,
         "current": current_ips,
+        "stage1_ok": len(stage1),
+        "stage1_near": near_hits,
+        "stage1_colos": {c: sum(1 for r in stage1 if r.get("colo") == c)
+                         for c in sorted({r.get("colo") or "?" for r in stage1})},
+        "top_colos": {item["ip"]: item.get("colo") or "?" for item in top},
         "candidates": [{"ip": ip, "agg_mbps": round(agg[ip]["speed"] / 1048576, 2),
                         "single_mbps": round(stage2[ip]["speed"] / 1048576, 2),
                         "ttfb_ms": round(stage2[ip]["ttfb"] * 1000)}
