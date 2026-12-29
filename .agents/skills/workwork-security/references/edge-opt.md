@@ -11,19 +11,19 @@
 
 ## 现役 IP 与换 IP 纪律
 
-- 现役 IP 以 Cloudflare 记录为准（`dig +short opt.yinghuoren.com A`）：两条 A 记录、TTL 300、DNS only、分属两个 /16 保持路由分集；由 `~/work/workwork/.agents/skills/workwork-security/scripts/cf-opt-update.py` 按定时任务自动探测更新（见下节「自动任务」），文档不写死具体地址。
+- 现役 IP 以 Cloudflare 记录为准（`dig +short opt.yinghuoren.com A`）：两条 A 记录、TTL 300、DNS only、分属两个 /16 保持路由分集；由独立工具 `~/work/cf-edge-opt` 按定时任务自动探测更新（见下节「自动任务」），文档不写死具体地址。
 - 换 IP 用 CF API PATCH（TTL 300）；本机 xray 有 DNS 缓存，数分钟内仍走旧 IP 属正常，TTL 过期自愈。
 - CF 边缘 anycast 质量会漂移：优选 IP 变差时重新探测（`curl --noproxy '*' --resolve yinghuoren.com:443:IP https://yinghuoren.com/nginx-health` 测 connect/tls/total，超时 4s）并更新 DNS 记录。
 
 ## 自动任务：定时优选探测
 
-- 脚本：`~/work/workwork/.agents/skills/workwork-security/scripts/cf-opt-update.py`（仅标准库，无第三方依赖）。
-- 调度：当前计划每天 00:29（Asia/Shanghai）触发，投递到新会话执行脚本并汇报；实际触发时刻和启停状态通过当前 harness 的调度配置查询，不在共享 skill 中写死工具名。
-- 流程：CF 官方 IPv4 段（`/client/v4/ips`，缓存 7 天）全量 /24 每网段随机采样 1 个（默认 `--pool-size 0`，5956 个 /24）→ `/cdn-cgi/trace` 64 并发粗筛并记录 `colo` → 近端 colo 优先、远端兜底取 top 10 → `/speedtest/{0,4MiB}` 串行测 TTFB 与单连接吞吐 → top 3 + 现役两条做 4 连接 × 2 轮聚合复核 → 决策 → 需要时 PATCH A 记录。
-- 近端 colo 列表见脚本 `NEAR_COLOS`，反映本机实测接入机场（HKG/SIN/NRT/ICN/TPE/KIX/BKK 等），可用 `--near-colos` 覆盖或 `--no-colo-prefer` 关闭；GeoIP 国家归属与 CF 官方 `jdcloud_cidrs`（需备案域名）均不用于本筛选。
+- 工具：独立私有项目 `~/work/cf-edge-opt`（`cf_opt.py`，仅标准库）；本仓库不再包含优选脚本。
+- 调度：当前计划每天 00:29（Asia/Shanghai）触发，投递到新会话按参数执行并汇报；实际触发时刻和启停状态通过当前 harness 的调度配置查询。
+- 运行方式：用 `--zone`、`--record`、`--sni`、`--speedtest-path`、`--token-file`、`--api-proxy`（或对应 `CF_OPT_*` 环境变量）传入本业务参数，例如 `--zone yinghuoren.com --record opt.yinghuoren.com --sni yinghuoren.com --speedtest-path '/speedtest/{}'`。
+- 工具流程：全量 /24 `/cdn-cgi/trace` 生成近端 `colo`（HKG/SIN 等）`/24` 名单缓存 24 小时 → 每近端 `/24` 抽多个末位 IP 用自有 `/speedtest` 串行测速 → 多连接聚合复核 → 按阈值决定是否 PATCH A 记录（保留两条、/16 分集、TTL 300、DNS only）。
 - 判定阈值（避免频繁抖动）：候选聚合吞吐 ≥ 现役最佳 × 1.35 才进入候选；≥ 1.45 时两条记录都换（取聚合前二且 /16 不同），否则只换较差的记录；55 分钟内变更过则门槛提高到 1.6；候选 TTFB 劣于现役最佳 2.5 倍则否决；现役全部不可达时强制替换。
-- 运行日志：`~/.agents/.state/cf-opt/runs/<日期>.log`（每次一行 JSON：候选/现役聚合吞吐与 TTFB、决策、变更）；状态文件 `~/.agents/.state/cf-opt/state.json` 记录上次变更时间。
-- 依赖：CF API token 经本机 xray HTTP 代理（`127.0.0.1:10809`）调用（token 白名单只放服务器出口）；测速一律直连、绝不走代理。全量 /24 粗筛加测速单次约 10-11 分钟。
+- 运行日志：`~/.agents/.state/cf-opt/runs/<日期>.log`；状态文件 `~/.agents/.state/cf-opt/state.json`。
+- 依赖：CF API token 经本机 xray HTTP 代理（`http://127.0.0.1:10809`）调用（token 白名单只放服务器出口）；测速一律直连、绝不走代理。
 
 ## 测速方法（唯一可信路径）
 
