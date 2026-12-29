@@ -1,0 +1,25 @@
+services:
+  nginx:
+    build:
+      cache_from:
+        - type=gha,scope=workwork-nginx
+      cache_to:
+        - type=gha,mode=max,scope=workwork-nginx
+  xray:
+    build:
+      cache_from:
+        - type=gha,scope=workwork-xray
+      cache_to:
+        - type=gha,mode=max,scope=workwork-xray
+  docker-proxy:
+    build:
+      cache_from:
+        - type=gha,scope=workwork-docker-proxy
+      cache_to:
+        - type=gha,mode=max,scope=workwork-docker-proxy
+  admin:
+    build:
+      cache_from:
+        - type=gha,scope=workwork-admin
+      cache_to:
+        - type=gha,mode=max,scope=workwork-admin
