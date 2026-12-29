@@ -203,12 +203,12 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # compose 内 ${NGINX_IPV6} 等变量无 .env 时为空串告警但不阻断 build
       # （本地实测 exit 0）。media/music 已拆分至独立站，各自仓库的 CI 覆盖。
-      - name: docker compose build（带 BuildKit 跨运行缓存）
+      - name: docker buildx bake（带 BuildKit 跨运行缓存）
         run: >-
-          docker compose
-          -f docker-compose.yml
-          -f .github/docker-compose.cache.yml
-          build
+          docker buildx bake
+          --file docker-compose.yml
+          --file .github/docker-compose.cache.yml
+          --load
 
   # 注意：media/music 已拆分至独立站（media.chaoset.com / music.chaoset.com），
   # 其源码与 CI 在各自仓库（media_center / music_player），部署亦随站走。
