@@ -23,7 +23,7 @@ AI Agent 工作目录：所有 AI agent 工作期间产生的中间文件写入�
 
 重活（全量测试、构建、打包、镜像构建）一律交给 GitHub Actions，本地只跑秒级检查。
 完整流程见全局 skill `github-ci-flow`：开发分支推送 → `gh pr create` → `gh pr checks --watch` 全绿 →
-`gh pr merge --rebase --delete-branch` → 本地 `git pull --ff-only` 并清理 worktree。
+`gh pr merge --rebase --delete-branch` → 本地 `git pull --ff-only`。worktree 交由当前 harness 管理。
 
 - 本地（提交前，秒级）：
   - `gofmt -l services/`（应无输出）；
